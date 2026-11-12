@@ -118,7 +118,8 @@ ${CORTEX_DEFAULT_ROOT}/
 │   │   └── worker.<name>.instruct ← named worker overrides for supervisor/student loops
 │   ├── research/
 │   │   └── worker.<name>.instruct ← named worker overrides for research specialists
-│   ├── watch.instruct ← watch-agent role template
+│   ├── watch.instruct ← watch-agent role template (free level: acts freely inside the watch bwrap sandbox)
+│   ├── watch.guarded.instruct ← restriction layer appended at the guarded permission level (META_permissions)
 │   └── self_check.instruct  ← node periodic-self-check prompt template
 ├── environments/
 │   └── <env>/

@@ -177,3 +177,99 @@ resolve_worker_sandbox_backend() {
             ;;
     esac
 }
+
+# ── Watch sandbox ────────────────────────────────────────────────────────────
+# bwrap profile for the watch agent's provider CLI (scripts/watch.sh). Inside it
+# watch may act freely (roles/watch.instruct); the guarded permission level adds
+# behavioral limits on top (roles/watch.guarded.instruct).
+#
+# Boundary, in mount order:
+#   - system, toolchains and the whole Cortex checkout read-only;
+#   - writable: the Cortex runtime/work trees in CORTEX_WATCH_RW_DIRS (agents,
+#     projects, inboxes, runs, logs, data, .cache) plus colon-separated extra
+#     paths in CORTEX_WATCH_BWRAP_RW;
+#   - re-protected read-only inside those: agents/conductor (except its inbox);
+#   - framework code (roles/, scripts/, config/, root docs, users/, .git) is
+#     never writable, so watch cannot rewrite its own rules, wrapper or sandbox;
+#   - network, ~/.ssh (read-only) and the SSH agent socket, /run/screen and the
+#     NVIDIA devices stay available so watch can reach the fleet, launch detached
+#     screens and inspect GPUs. No PID namespace: screens watch starts must
+#     outlive the wake.
+# This is a guard-rail, not a hard security boundary: SSH to any host (including
+# this one) runs outside the sandbox, and processes are not isolated.
+CORTEX_WATCH_RW_DIRS="${CORTEX_WATCH_RW_DIRS:-agents projects inboxes runs logs data .cache}"
+
+security_watch_bwrap_args() {
+    local cortex_real="$1" provider="$2" out_ref="$3"
+    named_array_clear "${out_ref}"
+    local -a ro=() dirs=() dev=()
+    security_bwrap_ro_binds "${cortex_real}" "${provider}" ro || return 1
+    security_bwrap_dir_args dirs
+    security_bwrap_device_args dev
+    security_bwrap_append_nvidia_device_binds dev
+    [[ -d /dev/nvidia-caps ]] && named_array_append dev --dev-bind /dev/nvidia-caps /dev/nvidia-caps
+    # NVML needs sysfs to enumerate GPUs (nvidia-smi, local CUDA launches).
+    [[ -d /sys ]] && named_array_append dev --ro-bind /sys /sys
+
+    named_array_append "${out_ref}" --unshare-ipc --unshare-uts
+    local item
+    for item in "${dirs[@]}" "${ro[@]}" "${dev[@]}"; do named_array_append "${out_ref}" "${item}"; done
+    named_array_append "${out_ref}" --proc /proc --tmpfs /tmp
+
+    local d p real
+    for d in ${CORTEX_WATCH_RW_DIRS}; do
+        [[ -d "${cortex_real}/${d}" ]] || continue
+        named_array_append "${out_ref}" --bind "${cortex_real}/${d}" "${cortex_real}/${d}"
+    done
+    if [[ -n "${CORTEX_WATCH_BWRAP_RW:-}" ]]; then
+        local IFS=:
+        for p in ${CORTEX_WATCH_BWRAP_RW}; do
+            [[ -n "${p}" ]] || continue
+            real="$(realpath_m_compat "${p}")"
+            if [[ ! -e "${real}" ]]; then
+                printf '[cortex] watch bwrap RW path does not exist: %s\n' "${p}" >&2
+                return 1
+            fi
+            named_array_append "${out_ref}" --bind "${real}" "${real}"
+        done
+        unset IFS
+    fi
+    # Conductor-owned state stays read-only (secrets remain readable for
+    # messenger sends); only the conductor inbox accepts watch RESPONSEs.
+    if [[ -d "${cortex_real}/agents/conductor" ]]; then
+        named_array_append "${out_ref}" --ro-bind "${cortex_real}/agents/conductor" "${cortex_real}/agents/conductor"
+        [[ -d "${cortex_real}/agents/conductor/inbox" ]] && \
+            named_array_append "${out_ref}" --bind "${cortex_real}/agents/conductor/inbox" "${cortex_real}/agents/conductor/inbox"
+    fi
+
+    # Fleet access: SSH identity read-only, agent socket, screen sockets.
+    [[ -d "${HOME}/.ssh" ]] && named_array_append "${out_ref}" --ro-bind "${HOME}/.ssh" "${HOME}/.ssh"
+    if [[ -n "${SSH_AUTH_SOCK:-}" && -S "${SSH_AUTH_SOCK}" ]]; then
+        named_array_append "${out_ref}" --bind "$(dirname "${SSH_AUTH_SOCK}")" "$(dirname "${SSH_AUTH_SOCK}")"
+    fi
+    for p in /run/screen /var/run/screen; do
+        [[ -d "${p}" ]] || continue
+        real="$(readlink_f_compat "${p}" 2>/dev/null || printf '%s' "${p}")"
+        named_array_append "${out_ref}" --bind "${real}" "${real}"
+        break
+    done
+    for p in "${HOME}/.gitconfig" "${HOME}/.netrc" "${HOME}/.config/wandb"; do
+        [[ -e "${p}" ]] && named_array_append "${out_ref}" --ro-bind "${p}" "${p}"
+    done
+
+    # Provider state: codex keeps its real home; claude gets its real
+    # per-project transcript dir (usage attribution) and a private session-env.
+    case "${provider}" in
+        codex)
+            [[ -d "${HOME}/.codex" ]] && named_array_append "${out_ref}" --bind "${HOME}/.codex" "${HOME}/.codex"
+            ;;
+        claude)
+            local slug="${cortex_real//\//-}"
+            mkdir -p "${HOME}/.claude/projects/${slug}" "${HOME}/.claude/session-env" 2>/dev/null || true
+            named_array_append "${out_ref}" \
+                --bind "${HOME}/.claude/projects/${slug}" "${HOME}/.claude/projects/${slug}" \
+                --bind "${HOME}/.claude/session-env" "${HOME}/.claude/session-env"
+            ;;
+    esac
+    named_array_append "${out_ref}" --chdir "${cortex_real}"
+}

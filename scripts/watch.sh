@@ -22,6 +22,8 @@ CONDUCTOR_DIR="${CORTEX_DIR}/agents/conductor"
 CONDUCTOR_INBOX="${CONDUCTOR_DIR}/inbox"
 LOG_FILE="${CORTEX_DIR}/agents/watch/log.md"
 WATCH_TEMPLATE="${CORTEX_DIR}/roles/watch.instruct"
+# Cascading restriction layer appended for the guarded permission level.
+WATCH_GUARDED_TEMPLATE="${CORTEX_DIR}/roles/watch.guarded.instruct"
 COMMON_TEMPLATE="${CORTEX_DIR}/roles/all.instruct"
 USER_ROUTER_FILE="${CORTEX_DIR}/user.instruct"
 USER_TEMPLATE=""
@@ -29,6 +31,7 @@ USER_TEMPLATE=""
 source "${CORTEX_DIR}/config/cortex_defaults.sh"
 source "${CORTEX_DIR}/scripts/bash_compat.sh"
 source "${CORTEX_DIR}/roles/common.sh"
+source "${CORTEX_DIR}/roles/sandbox.sh"
 
 SIGNAL_SECRETS_FILE="${SIGNAL_SECRETS_FILE:-${CORTEX_DEFAULT_SIGNAL_SECRETS_FILE}}"
 TELEGRAM_SECRETS_FILE="${TELEGRAM_SECRETS_FILE:-${CORTEX_DEFAULT_TELEGRAM_SECRETS_FILE}}"
@@ -74,6 +77,17 @@ CLAUDE_MODEL="${CLAUDE_MODEL:-${!watch_claude_model_var:-claude-opus-4-7}}"
 CODEX_REASONING_EFFORT="${CODEX_REASONING_EFFORT:-${!watch_codex_reasoning_var:-medium}}"
 CLAUDE_EFFORT="${CLAUDE_EFFORT:-${!watch_claude_effort_var:-low}}"
 WATCH_TIMEOUT="${WATCH_TIMEOUT:-${STANDBY_TIMEOUT:-180}}"
+# Wakes that drained a messenger message usually need real work to answer it.
+WATCH_MESSENGER_TIMEOUT="${WATCH_MESSENGER_TIMEOUT:-600}"
+# Permission level (roles/watch.meta META_permissions; env/CLI win):
+#   free    — roles/watch.instruct only: act freely inside the watch sandbox.
+#   guarded — additionally appends roles/watch.guarded.instruct (the classic
+#             restricted watch). A missing/unknown value resolves to guarded.
+# Sandbox (META_sandbox): bwrap (default) | none. free requires bwrap; if the
+# sandbox is unavailable, free is downgraded to guarded (fail closed).
+WATCH_PERMISSIONS="${WATCH_PERMISSIONS:-${META_permissions:-guarded}}"
+WATCH_SANDBOX="${WATCH_SANDBOX:-${META_sandbox:-bwrap}}"
+WATCH_PERMISSIONS_NOTE=""
 # Bound outbound messenger sends so a contended local signal-cli account
 # cannot hold the whole watch wake in "busy" indefinitely.
 WATCH_SEND_TIMEOUT_SECONDS=45
@@ -171,10 +185,38 @@ load_telegram_config() {
     return 0
 }
 
+# Normalize WATCH_PERMISSIONS / WATCH_SANDBOX and fail closed: unknown
+# permission values and a free level without a working bwrap become guarded.
+watch_resolve_permissions() {
+    case "${WATCH_SANDBOX}" in
+        bwrap|none) ;;
+        *) WATCH_PERMISSIONS_NOTE+="unknown sandbox '${WATCH_SANDBOX}' -> bwrap; "; WATCH_SANDBOX="bwrap" ;;
+    esac
+    if [[ "${WATCH_SANDBOX}" == "bwrap" ]] && ! command -v bwrap >/dev/null 2>&1; then
+        WATCH_PERMISSIONS_NOTE+="bwrap unavailable -> sandbox none; "
+        WATCH_SANDBOX="none"
+    fi
+    case "${WATCH_PERMISSIONS}" in
+        free|guarded) ;;
+        *) WATCH_PERMISSIONS_NOTE+="unknown permissions '${WATCH_PERMISSIONS}' -> guarded; "; WATCH_PERMISSIONS="guarded" ;;
+    esac
+    if [[ "${WATCH_PERMISSIONS}" == "free" && "${WATCH_SANDBOX}" != "bwrap" ]]; then
+        WATCH_PERMISSIONS_NOTE+="free requires the bwrap sandbox -> guarded; "
+        WATCH_PERMISSIONS="guarded"
+    fi
+    if [[ "${WATCH_PERMISSIONS}" == "guarded" && ! -f "${WATCH_GUARDED_TEMPLATE}" ]]; then
+        echo "[cortex] watch: guarded permissions need ${WATCH_GUARDED_TEMPLATE}; refusing to start." >&2
+        exit 2
+    fi
+    if [[ -n "${WATCH_PERMISSIONS_NOTE}" ]]; then
+        echo "[cortex] watch: ${WATCH_PERMISSIONS_NOTE}" >&2
+    fi
+}
+
 usage() {
     cat <<'EOF'
 Usage:
-  bash "${CORTEX_DEFAULT_WATCH_SCRIPT}" [--interval SECONDS] [--provider claude|codex] [--model MODEL] [--fallback-provider claude|codex] [--watch TEXT] [--watch-file PATH] [--hook-script PATH] [--once] [--fast-path-reason]
+  bash "${CORTEX_DEFAULT_WATCH_SCRIPT}" [--interval SECONDS] [--provider claude|codex] [--model MODEL] [--fallback-provider claude|codex] [--permissions free|guarded] [--sandbox bwrap|none] [--watch TEXT] [--watch-file PATH] [--hook-script PATH] [--once] [--fast-path-reason]
 
 Options:
   --interval SECONDS         Wake interval. Default: META_wake_interval from roles/watch.meta,
@@ -183,6 +225,12 @@ Options:
   --model MODEL              Claude model to use when provider/fallback is claude.
                              Default: from META_tier in roles/watch.meta via CORTEX_DEFAULT_TIER_* tuples.
   --fallback-provider VALUE  Fallback provider if primary fails/quota. Default: claude.
+  --permissions free|guarded Permission level. free: act freely inside the watch sandbox
+                             (roles/watch.instruct). guarded: also apply
+                             roles/watch.guarded.instruct. Default: META_permissions in
+                             roles/watch.meta, else guarded.
+  --sandbox bwrap|none       Provider sandbox. Default: META_sandbox, else bwrap. free
+                             without bwrap is downgraded to guarded.
   --watch TEXT               Free-form monitoring priority. May be repeated.
   --watch-file PATH          File containing monitoring priorities. If omitted,
                              watch mode uses CORTEX_DEFAULT_WATCH_FILE.
@@ -498,6 +546,8 @@ USER:         $(whoami)
 REGISTERED:   $(date -u '+%Y-%m-%d %H:%M:%S UTC')
 EPOCH:        $(date -u +%s)
 PROVIDER:     ${WATCH_PROVIDER}
+PERMISSIONS:  ${WATCH_PERMISSIONS}
+SANDBOX:      ${WATCH_SANDBOX}
 INTERVAL:     ${INTERVAL}s
 WATCH_FILE:   ${WATCH_FILE}
 EOF
@@ -614,13 +664,25 @@ quote_for_squotes() {
     printf '%s' "$1" | sed "s/'/'\"'\"'/g"
 }
 
+watch_effective_timeout() {
+    if (( ${WATCH_SIGNAL_INBOUND_COUNT:-0} > 0 && WATCH_MESSENGER_TIMEOUT > WATCH_TIMEOUT )); then
+        printf '%s' "${WATCH_MESSENGER_TIMEOUT}"
+    else
+        printf '%s' "${WATCH_TIMEOUT}"
+    fi
+}
+
+# No --preserve-status: a timeout must exit 124 (137 after --kill-after) so
+# run_provider can tell it apart from a provider failure.
 run_with_watch_timeout() {
     local -a timeout_cmd=()
-    if (( WATCH_TIMEOUT > 0 )); then
+    local limit
+    limit="$(watch_effective_timeout)"
+    if (( limit > 0 )); then
         if command -v timeout >/dev/null 2>&1; then
-            timeout_cmd=(timeout --preserve-status --kill-after=30s "${WATCH_TIMEOUT}")
+            timeout_cmd=(timeout --kill-after=30s "${limit}")
         elif command -v gtimeout >/dev/null 2>&1; then
-            timeout_cmd=(gtimeout --preserve-status --kill-after=30s "${WATCH_TIMEOUT}")
+            timeout_cmd=(gtimeout --kill-after=30s "${limit}")
         fi
     fi
     if ((${#timeout_cmd[@]})); then
@@ -655,18 +717,30 @@ run_provider() {
     local started_epoch ended_epoch claude_sid=""
     usage_file="$(mktemp 2>/dev/null || echo "/tmp/cortex_watch_usage_$$_${RANDOM}")"
     started_epoch="$(date -u +%s)"
+    local -a sandbox_prefix=()
+    if [[ "${WATCH_SANDBOX}" == "bwrap" ]]; then
+        local -a sandbox_args=()
+        if ! security_watch_bwrap_args "$(realpath "${CORTEX_DIR}" 2>/dev/null || printf '%s' "${CORTEX_DIR}")" "${WATCH_PROVIDER}" sandbox_args; then
+            rm -f "${usage_file}"
+            printf 'WATCH: alert\nMESSAGE: Watch sandbox setup failed; provider not run.\nSUMMARY: Watch bwrap profile could not be built.\nDETAILS:\n- security_watch_bwrap_args failed; see watch screen output.\n'
+            return 0
+        fi
+        sandbox_prefix=(bwrap "${sandbox_args[@]}")
+    fi
     case "${WATCH_PROVIDER}" in
         claude)
             local -a claude_sid_args=()
             claude_sid="$(cortex_usage_new_claude_session_id 2>/dev/null || true)"
             [[ -z "${claude_sid}" ]] || claude_sid_args=(--session-id "${claude_sid}")
-            run_with_watch_timeout claude --print --verbose --effort "${CLAUDE_EFFORT}" --model "${CLAUDE_MODEL}" "${claude_sid_args[@]}" --dangerously-skip-permissions "${prompt}" </dev/null >"${usage_file}" 2>&1 \
+            run_with_watch_timeout "${sandbox_prefix[@]}" claude --print --verbose --effort "${CLAUDE_EFFORT}" --model "${CLAUDE_MODEL}" "${claude_sid_args[@]}" --dangerously-skip-permissions "${prompt}" </dev/null >"${usage_file}" 2>&1 \
                 || exit_code=$?
             output="$(cat "${usage_file}" 2>/dev/null || true)"
             ;;
         codex)
-            last_msg_file="$(mktemp 2>/dev/null || echo "/tmp/codex_last_$$_${RANDOM}")"
-            run_with_watch_timeout codex exec --model "${CODEX_MODEL}" \
+            # Must live on a sandbox-writable path: bwrap gives the provider a
+            # private /tmp.
+            last_msg_file="$(mktemp "${AGENT_WATCH_DIR}/.codex_last.XXXXXX" 2>/dev/null || echo "${AGENT_WATCH_DIR}/.codex_last_$$_${RANDOM}")"
+            run_with_watch_timeout "${sandbox_prefix[@]}" codex exec --model "${CODEX_MODEL}" \
                 -c "model_reasoning_effort=\"${CODEX_REASONING_EFFORT}\"" \
                 --color never --skip-git-repo-check \
                 --dangerously-bypass-approvals-and-sandbox \
@@ -693,9 +767,15 @@ run_provider() {
         "${WATCH_PROVIDER}" "${usage_model}" "watch:wake" \
         "${started_epoch}" "${ended_epoch}" "${CORTEX_DIR}" || true
     rm -f "${usage_file}"
-    if (( exit_code == 124 )); then
-        log "provider ${WATCH_PROVIDER}: timed out after ${WATCH_TIMEOUT}s"
-        printf '%s\n[cortex] watch provider timed out after %ss.\n' "${output}" "${WATCH_TIMEOUT}"
+    if (( exit_code == 124 || exit_code == 137 )); then
+        local limit
+        limit="$(watch_effective_timeout)"
+        log "provider ${WATCH_PROVIDER}: timed out after ${limit}s (exit ${exit_code})"
+        if (( ${WATCH_SIGNAL_INBOUND_COUNT:-0} > 0 )); then
+            printf 'WATCH: alert\nMESSAGE: Watch timed out after %ss while working on your message, so there is no answer this time. Ask the conductor, or resend a narrower question.\nSUMMARY: Provider timed out after %ss on a messenger-triggered wake.\nDETAILS:\n- provider %s exit %s\n' "${limit}" "${limit}" "${WATCH_PROVIDER}" "${exit_code}"
+        else
+            printf 'WATCH: alert\nMESSAGE: Watch provider timed out after %ss; this wake produced no result.\nSUMMARY: Provider timed out after %ss.\nDETAILS:\n- provider %s exit %s\n' "${limit}" "${limit}" "${WATCH_PROVIDER}" "${exit_code}"
+        fi
         return 1
     fi
     if (( exit_code != 0 )); then
@@ -1023,11 +1103,16 @@ send_external_auto_replies() {
 
 signal_reply_text() {
     local text="$1"
-    text="$(printf '%s' "${text}" | tr '\n' ' ' | sed 's/[[:space:]]\+/ /g; s/^ //; s/ $//')"
+    # Keep line breaks (multi-line result overviews); collapse runs of blanks per line.
+    text="$(printf '%s' "${text}" | sed 's/[[:blank:]]\+/ /g; s/^ //; s/ $//')"
     if [[ -z "${text}" ]]; then
         text="Received your note-to-self."
     fi
-    printf '%.300s' "${text}"
+    # Telegram caps messages at 4096 characters; cut visibly instead of mid-word at 300.
+    if (( ${#text} > 3900 )); then
+        text="${text:0:3880}"$'\n'"…[truncated]"
+    fi
+    printf '%s' "${text}"
 }
 
 snapshot_agent_status() {
@@ -1363,6 +1448,10 @@ build_prompt() {
     watchlist="$(build_watchlist)"
     common="$(cat "${COMMON_TEMPLATE}")"
     template="$(cat "${WATCH_TEMPLATE}")"
+    local guarded=""
+    if [[ "${WATCH_PERMISSIONS}" == "guarded" ]]; then
+        guarded="$(cat "${WATCH_GUARDED_TEMPLATE}")"
+    fi
     if [[ -n "${USER_TEMPLATE}" && -f "${USER_TEMPLATE}" ]]; then
         user_body="$(cat "${USER_TEMPLATE}")"
     fi
@@ -1370,12 +1459,18 @@ build_prompt() {
     {
         printf '%s\n\n' "${common}"
         printf '%s\n\n' "${template}"
+        if [[ "${WATCH_PERMISSIONS}" == "guarded" ]]; then
+            printf '%s\n\n' "${guarded}"
+        fi
         if [[ -n "${user_body}" ]]; then
             printf '%s\n\n' "${user_body}"
         fi
         echo "---"
         echo "TIME: $(iso8601_now_local)"
         echo "HOST: $(watch_lock_hostname)"
+        echo "WATCH_PERMISSIONS: ${WATCH_PERMISSIONS}"
+        echo "WATCH_SANDBOX: ${WATCH_SANDBOX}"
+        echo "WAKE_TIME_BUDGET_SECONDS: $(watch_effective_timeout) (the wrapper kills this wake after that; answer within it)"
         echo
         echo "WATCHLIST:"
         if [[ -n "${watchlist}" ]]; then
@@ -1399,7 +1494,7 @@ build_prompt() {
         # (or refute) what the previous wake's PROGRESS line claimed.
         if (( mission_active == 1 )); then
             echo "MISSION_DISCIPLINE_NOTE:"
-            echo "An active mission block is present in watch.txt. Per roles/watch.instruct (Mission discipline) you MUST: (a) reconcile any prior PROGRESS claim against the MISSION_ARTIFACTS / LOCAL_GPU evidence below before writing a new PROGRESS line; (b) refuse the mission with WATCH: alert if it requires writing & running a multi-step pipeline (out of watch scope); (c) produce a non-empty SUMMARY naming the next concrete artifact, host, and success criterion — empty summaries are a protocol violation; (d) when replying to a note-to-self question that asks about results / progress / status, embed the actual mission state, not a stock acknowledgement."
+            echo "An active mission block is present in watch.txt. Per roles/watch.instruct (Mission discipline) you MUST: (a) reconcile any prior PROGRESS claim against the MISSION_ARTIFACTS / LOCAL_GPU evidence below before writing a new PROGRESS line; (b) apply the Mission scope rule for your permission level (free: run long work detached and verify it on later wakes; guarded: refuse multi-step pipelines with WATCH: alert as out of watch scope); (c) produce a non-empty SUMMARY naming the next concrete artifact, host, and success criterion — empty summaries are a protocol violation; (d) when replying to a note-to-self question that asks about results / progress / status, embed the actual mission state, not a stock acknowledgement."
             echo
             echo "RECENT_WATCH_ACTIVITY (last PROGRESS / ALERT / PROTOCOL / WAKE lines from agents/watch/log.md — your prior claims; reconcile against MISSION_ARTIFACTS below):"
             watch_recent_progress
@@ -1759,6 +1854,14 @@ while [[ $# -gt 0 ]]; do
             FALLBACK_PROVIDER="$2"
             shift 2
             ;;
+        --permissions)
+            WATCH_PERMISSIONS="$2"
+            shift 2
+            ;;
+        --sandbox)
+            WATCH_SANDBOX="$2"
+            shift 2
+            ;;
         --watch)
             WATCH_TEXT+="$2"$'\n'
             shift 2
@@ -1797,6 +1900,7 @@ done
 
 mkdir -p "${WATCH_INBOX}" "${WATCH_ARCHIVE}"
 seed_watch_file
+watch_resolve_permissions
 
 if (( FAST_PATH_PROBE == 1 )); then
     if fast_path_reason="$(watch_fast_path_ok 2>&1)"; then
@@ -1837,7 +1941,7 @@ start_watch_heartbeat_ticker
 
 append_conductor_log "[$(iso8601_now_local)] conductor(session=watch) | WATCH: entered watch mode (interval=${INTERVAL}s, provider=${WATCH_PROVIDER}, watch_file=${WATCH_FILE})"
 append_activity_log "STATUS: watch entered (interval=${INTERVAL}s, provider=${WATCH_PROVIDER}, watch_file=${WATCH_FILE})"
-log "watch started (interval=${INTERVAL}s, provider=${WATCH_PROVIDER}, watch_file=${WATCH_FILE})"
+log "watch started (interval=${INTERVAL}s, provider=${WATCH_PROVIDER}, permissions=${WATCH_PERMISSIONS}, sandbox=${WATCH_SANDBOX}${WATCH_PERMISSIONS_NOTE:+, note: ${WATCH_PERMISSIONS_NOTE}}, watch_file=${WATCH_FILE})"
 refresh_watch_ssh_auth_sock || true
 
 while true; do
@@ -1850,6 +1954,7 @@ while true; do
     WATCH_CONDUCTOR_DIRECTIVE_COUNT=0
     WATCH_SIGNAL_INBOUND_COUNT=0
     WATCH_PROCESSED_DIRECTIVES=()
+    messenger_reply_sent=""
     process_watch_inbox
     process_messenger_inboxes
 
@@ -1869,7 +1974,8 @@ while true; do
         result="$(run_provider_with_fallback "${local_prompt}")"
         watch_state="$(parse_field "WATCH" "${result}")"
         summary="$(parse_field "SUMMARY" "${result}")"
-        message="$(parse_field "MESSAGE" "${result}")"
+        # MESSAGE may span several lines (until a blank line or the next header).
+        message="$(parse_block "MESSAGE" "${result}")"
         details="$(parse_block "DETAILS" "${result}")"
         messenger_reply_sent="$(parse_field "MESSENGER_REPLY_SENT" "${result}" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')"
         # Reject empty SUMMARY when an active mission is in watch.txt; flips
@@ -1894,6 +2000,7 @@ while true; do
     needs_note_to_self_reply=0
     note_to_self_reply_channel=""
     signal_sent=0
+    alert_sent_channel=""
     signal_note="none"
     routine_channel=""
     # Only enter the note-to-self reply path when (a) at least one messenger
@@ -1920,6 +2027,7 @@ while true; do
             if [[ "${routine_channel}" == "telegram" ]]; then
                 if send_telegram "${message}"; then
                     signal_sent=1
+                    alert_sent_channel="telegram"
                     signal_note="alert sent via telegram"
                     append_activity_log "ALERT: ${summary:-${message}}"
                     log "alert sent via telegram: ${message}"
@@ -1930,6 +2038,7 @@ while true; do
                 fi
             elif send_signal "${message}"; then
                 signal_sent=1
+                alert_sent_channel="signal"
                 signal_note="alert sent"
                 append_activity_log "ALERT: ${summary:-${message}}"
                 log "alert sent: ${message}"
@@ -1951,7 +2060,7 @@ while true; do
 
     if (( note_to_self_inbound == 1 )); then
         needs_note_to_self_reply=1
-        if [[ "${note_to_self_reply_channel}" == "signal" ]] && (( signal_sent == 1 )); then
+        if [[ "${note_to_self_reply_channel}" == "${alert_sent_channel}" ]] && (( signal_sent == 1 )); then
             needs_note_to_self_reply=0
         fi
         # Suppress the framework Ack only when the LLM has already replied

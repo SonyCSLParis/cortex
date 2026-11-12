@@ -19,7 +19,7 @@ agents/*/prompt_context_latest.snapshot
 agents/*/periodic_snapshot.out
 agents/*/working
 agents/*/selfcheck_unparseable_*.txt
-agents/*/.codex_last.tmp
+agents/*/.codex_last.*
 agents/*/codex_state/**
 agents/compressor/.noop_fingerprint
 agents/compressor/.layout_advisory_state

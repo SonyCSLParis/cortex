@@ -14,3 +14,11 @@
 META_tier=medium
 META_wake_interval=3600
 META_use_notes=yes
+# META_permissions: free|guarded — free: roles/watch.instruct only, act freely
+#   inside the watch sandbox. guarded: also append roles/watch.guarded.instruct
+#   (classic restricted watch). Unknown values resolve to guarded.
+# META_sandbox: bwrap|none — provider sandbox (roles/sandbox.sh
+#   security_watch_bwrap_args). free without bwrap is downgraded to guarded.
+
+META_permissions=free
+META_sandbox=bwrap

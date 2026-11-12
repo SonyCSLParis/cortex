@@ -1947,6 +1947,7 @@ run_step "backup default provisioning and selection" python3 "${CORTEX_DIR}/scri
 run_step "usage backfill portability" python3 "${CORTEX_DIR}/scripts/tests/test_usage_backfill_portability.py"
 run_step "usage ledger concurrent writers and backfill" python3 "${CORTEX_DIR}/scripts/tests/test_usage_ledger_locking.py"
 run_step "response parsing, logging controls, configuration diagnostics" python3 "${CORTEX_DIR}/scripts/tests/test_control_plane_hardening.py"
+run_step "watch alert/note-to-self dispatch dedup" python3 "${CORTEX_DIR}/scripts/tests/test_watch_dispatch_dedup.py"
 run_step "provider nonzero structured output" test_provider_nonzero_structured_output
 run_step "provider failures and transcript identity" python3 "${CORTEX_DIR}/scripts/tests/test_provider_transcript_isolation.py"
 run_step "conductor envelope header neutralization" test_conductor_envelope_header_neutralization

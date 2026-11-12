@@ -770,7 +770,8 @@ when the running agents reflect the real workload.
 - [roles/agent_building.md](roles/agent_building.md): bundle/layout spec for
   new agent fleets
 - [roles/worker.instruct](roles/worker.instruct): generic worker rules
-- [roles/watch.instruct](roles/watch.instruct): watch-agent behavior
+- [roles/watch.instruct](roles/watch.instruct): watch-agent behavior (free level, inside the watch bwrap sandbox)
+- [roles/watch.guarded.instruct](roles/watch.guarded.instruct): restrictions appended at the guarded permission level
 - [BASH_RECIPES.md](BASH_RECIPES.md): reusable operator snippets
 - [SHORTCUTS.md](SHORTCUTS.md): framework-level task recipes
 
