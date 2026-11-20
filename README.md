@@ -33,11 +33,11 @@ Cortex helps a person organize and operate their own ongoing work with agents.
 
 ## Why Cortex
 
-- **Transparent, flexible agent roles:** agents are programmed through cascaded,
-  human-readable instruction files—from shared rules to role definitions and
-  specialist instructions, with user, environment, and project context layered
-  in. Their behavior can be inspected, adapted, and versioned by editing
-  ordinary text files.
+- **File-based bookkeeping:** Your CLI agent lives in a folder structure that
+  keeps all the information necessary for picking up previous work (projects),
+  remembering environment facts and shortcuts (environments), and querying
+  user preferences. Human-readable, chronological project logs keep your progress
+  inspectable by you, your agents, and your co-workers.  
 - **Project-centered continuity:** the durable object is the project, not just
   an agent or conversation. Decisions, tasks, experiments, references, and
   results survive individual chats.
@@ -45,6 +45,11 @@ Cortex helps a person organize and operate their own ongoing work with agents.
   Cortex becomes useful. Start with one conductor chat and add specialist agents only
   when the work benefits from them. Several concurrent conductor sessions are
   possible and allow for parallel work using the shared persistent context.
+- **Transparent, flexible agent roles:** agents are programmed through cascaded,
+  human-readable instruction files—from shared rules to role definitions and
+  specialist instructions, with user, environment, and project context layered
+  in. Their behavior can be inspected, adapted, and versioned by editing
+  ordinary text files.
 - **Files as the source of truth:** normal text files keep the system
   inspectable, versionable, scriptable, backup-friendly, and portable.
 - **Clear context boundaries:** framework, user, environment, and project facts
