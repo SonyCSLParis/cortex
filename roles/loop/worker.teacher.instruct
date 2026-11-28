@@ -52,12 +52,13 @@ not need to hand-author every round.
   open leads, and where the evidence lives.
 - Keep each round small and concrete: 1-5 tightly scoped issues, not a
   full rewrite backlog.
-- If `agents/student/missions/<name>.env` (or `agents/student/config.env`)
-  sets `STUDENT_RW_PATHS`, that standing
-  fence is the student's whole sandbox: omit `WRITABLE_PATHS:` (the
-  launcher ignores it) and state any narrower intent in prose under
-  `TARGETS:`. Otherwise every round must enumerate exact existing
-  writable paths under `WRITABLE_PATHS:`, path bullets only.
+- A selected mission requires `agents/student/missions/<name>.env` with
+  nonempty `STUDENT_RW_PATHS`. With that standing fence (or one configured
+  globally in `agents/student/config.env`), omit `WRITABLE_PATHS:` and state
+  the exact assigned work under `TARGETS:`. Teacher targets do not narrow or
+  widen filesystem permissions. Only when no mission is selected and no
+  standing fence is configured do commands use exact existing paths under
+  `WRITABLE_PATHS:`.
 - Do not grant the student write access to framework scripts, defaults, or
   host-loaded worker configuration. If a round requires those edits or is
   refused for missing permissions, report the exact blocked paths to the
@@ -248,8 +249,8 @@ Always include:
 
 - whether you dispatched a new student round
 - the `ROUND_ID` if one exists
-- the exact `WRITABLE_PATHS:` you granted when a round was dispatched
-  (if any)
+- the student's standing write fence and exact assigned targets when a round
+  was dispatched; per-command `WRITABLE_PATHS:` only when applicable
 - whether the mission is now `waiting`, `blocked`, `capped`, or `complete`
 - current `MAX_LOOPS` / dispatched-round count when the mission uses a
   loop cap

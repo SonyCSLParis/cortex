@@ -58,13 +58,17 @@ not mounted into the worker filesystem or left behind under `agents/*`. The
 launcher may also be given a fallback provider (`FALLBACK_PROVIDER`) plus a
 cooldown window for quota/auth failures; this changes retry behavior only, not
 the role's permissions or sandbox boundaries. The
-`student` worker is narrower still: beyond its own local
-state and `agents/teacher/inbox/`, it gets per-COMMAND write access only
-to exact existing files/directories named under `WRITABLE_PATHS:` (or
-`TARGETS:` as a compatibility fallback), while `.git/`, `roles/`, other
-agents' inboxes, and `agents/conductor/secrets/` stay denied unless the
-conductor sends a direct one-off student COMMAND with the wrapper-only line
-`STUDENT_RW_ALLOW_SENSITIVE: yes`. The `commit` worker is also special:
+`student` worker keeps its own local state and `agents/teacher/inbox/`
+writable. A selected `TEACHER_MISSION` requires a readable
+`agents/student/missions/<name>.env` with nonempty `STUDENT_RW_PATHS`;
+`STUDENT_RO_PATHS` can protect files within that standing write fence.
+Teacher round targets describe the assigned work but do not narrow or widen
+the standing filesystem permissions. Without a standing fence, commands use
+exact existing `WRITABLE_PATHS:` (or `TARGETS:` as a compatibility fallback).
+A direct conductor COMMAND may add approved paths, subject to sensitive-path
+checks; `STUDENT_RW_ALLOW_SENSITIVE: yes` does not remove the fixed read-only
+protections on framework code and loop configuration. The student role
+instructions own the detailed restrictions. The `commit` worker is also special:
 its periodic checks keep only `agents/commit/` writable by default, while
 explicit COMMANDs may grant exact `WRITABLE_PATHS:` / `TARGETS:` plus the
 matching repo's git metadata; `.git/hooks` stays read-only unless the

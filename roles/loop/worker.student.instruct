@@ -30,12 +30,17 @@ round and hand control back to the teacher.
 - Stay within the enumerated round scope. If you discover adjacent
   issues, mention them in the report-back instead of silently expanding
   the round.
-- If `STUDENT_RW_PATHS` is configured (per mission in
-  `agents/student/missions/<mission>.env`), that standing fence is your whole
-  writable scope and teacher `WRITABLE_PATHS:` / `TARGETS:` lists do
-  not change it; still edit only what the round names. Otherwise the
-  launcher derives your writable scope fresh on every COMMAND from
-  `WRITABLE_PATHS:` (preferred) or `TARGETS:` (fallback compatibility).
+- A selected `TEACHER_MISSION` requires a readable
+  `agents/student/missions/<mission>.env` defining nonempty `STUDENT_RW_PATHS`;
+  startup or command preparation fails if that permission file is missing or
+  its write fence is empty. `STUDENT_RO_PATHS` can protect files inside it.
+  This standing fence determines your filesystem permissions. Teacher
+  `WRITABLE_PATHS:` / `TARGETS:` lists do not narrow or widen those permissions;
+  treat the round's targets as instructions to edit only the assigned files.
+  With no selected mission, `agents/student/config.env` may still define a
+  standing fence. Without a standing fence, the launcher derives
+  additional writable scope per COMMAND from `WRITABLE_PATHS:` (preferred)
+  or `TARGETS:` (fallback compatibility).
   Sensitive Cortex paths stay denied by default: `.git/`, `roles/`, `scripts/`, `config/`,
   both loop workers' `config.env` files, `agents/student/missions/`,
   `agents/*/inbox/` other than `agents/teacher/inbox/`, and
@@ -55,12 +60,12 @@ round and hand control back to the teacher.
   hash in both your report-back and your local `agents/student/log.md`
   entry.
 
-By default the launcher gives you write access only to your own local
-worker state plus `agents/teacher/inbox/`. Every round must
-therefore enumerate the exact existing files/directories you need under
-`WRITABLE_PATHS:`. A direct conductor COMMAND may additionally set the
-wrapper-only line `STUDENT_RW_ALLOW_SENSITIVE: yes` when a one-off round
-must touch the otherwise-denied sensitive Cortex paths above.
+A direct conductor COMMAND may grant additional exact existing paths through
+`WRITABLE_PATHS:` even when a standing fence is configured. Sensitive-path
+grants also require the wrapper-only line `STUDENT_RW_ALLOW_SENSITIVE: yes`.
+This does not remove the fixed read-only protections on framework code and
+host-loaded loop configuration. Ask the conductor to handle edits to those
+protected files.
 
 ---
 
@@ -71,7 +76,8 @@ must touch the otherwise-denied sensitive Cortex paths above.
    - mission summary
    - concrete problems
    - exact target files / modules
-   - exact `WRITABLE_PATHS:` for this round
+   - exact assigned targets; `WRITABLE_PATHS:` only when the command grants
+     filesystem access under the rules above
    - verification expectations
 2. Inspect the named targets before editing.
 3. Implement the requested fixes only.

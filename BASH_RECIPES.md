@@ -198,21 +198,18 @@ done
 
 ## Start the teacher / student loop
 
-Launch the review/repair pair in either order:
+Prepare the mission and its student permissions before launching the pair.
+Set `TEACHER_MISSION=<name>` in `agents/teacher/config.env`. Each mission keeps
+its own folder `agents/teacher/missions/<name>/` (mission, loop state,
+notebook, evaluations); the launcher points `agents/teacher/mission` at it.
 
 ```bash
-bash scripts/start_agent_screen.sh --role worker --name teacher
-bash scripts/start_agent_screen.sh --role worker --name student
-```
-
-Then name the mission and set its contract. Each mission keeps its own
-folder `agents/teacher/missions/<name>/` (mission, loop state,
-notebook, evaluations), so missions persist side by side; the launcher
-points `agents/teacher/mission` at the active one:
-
-```bash
-echo 'TEACHER_MISSION=<name>' >> ~/cortex/agents/teacher/config.env
-mkdir -p ~/cortex/agents/teacher/missions/<name>
+mkdir -p ~/cortex/agents/teacher/missions/<name> ~/cortex/agents/student/missions
+cat > ~/cortex/agents/student/missions/<name>.env <<'EOF'
+STUDENT_RW_PATHS="${CORTEX_DIR}/projects/<project>"
+# Optional: protect existing files or directories inside the write fence.
+# STUDENT_RO_PATHS="${CORTEX_DIR}/projects/<project>/frozen"
+EOF
 cat > ~/cortex/agents/teacher/missions/<name>/mission.md <<'EOF'
 SCOPE:
 - exact repo / paths to inspect
@@ -232,24 +229,29 @@ VERIFY:
 DONE_WHEN:
 - explicit stop condition
 EOF
+
+bash scripts/start_agent_screen.sh --role worker --name teacher
+bash scripts/start_agent_screen.sh --role worker --name student
 ```
 
-Restart both workers after switching `TEACHER_MISSION` (empty = idle).
-A standing student write fence for the mission goes in
-`agents/student/missions/<name>.env` (`STUDENT_RW_PATHS`, `STUDENT_RO_PATHS`).
+A named mission requires a readable `agents/student/missions/<name>.env`
+defining nonempty `STUDENT_RW_PATHS`; a missing file or empty write fence is
+refused. These are trusted shell settings; `${CORTEX_DIR}` is expanded by the
+launcher when it loads them. `STUDENT_RO_PATHS` is optional. Restart both
+workers after switching `TEACHER_MISSION`; empty or unset means idle.
 
-`teacher` rereads `mission.md` on every periodic wake, dispatches a
-small round to `student`, and waits. `student` implements that round and
-wakes `teacher` again with a structured handoff. If `MAX_LOOPS: <N>`
-is set, the teacher stops dispatching new rounds after `N` student
-rounds and marks the mission `capped` unless it already reached
-`DONE_WHEN`.
+`teacher` rereads `mission.md` on every periodic wake, dispatches a small round
+to `student`, and waits for its structured handoff. `MAX_LOOPS: <N>` stops new
+rounds at the cap unless `DONE_WHEN` was reached earlier.
 
-Each teacher round should include a `WRITABLE_PATHS:` block naming
-the exact existing files/directories `student` may write during that
-round. The launcher derives a fresh per-round sandbox from that list;
-older rounds that only name `TARGETS:` still work as a compatibility
-fallback, but new ones should use `WRITABLE_PATHS:` explicitly.
+The standing write fence determines filesystem permissions. Teacher rounds
+should state exact assigned files/modules under `TARGETS:` and omit
+`WRITABLE_PATHS:`. Those targets constrain the requested work, not the
+filesystem permissions; the launcher ignores teacher permission lists when a
+standing fence exists. For teacher requests without a standing fence,
+`WRITABLE_PATHS:` (or legacy `TARGETS:`) grants per-command access. A named
+mission cannot use that fallback. See `roles/loop/worker.student.instruct`
+for direct conductor grants and the fixed read-only protections.
 
 ---
 

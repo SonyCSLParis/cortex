@@ -559,18 +559,30 @@ ownership across surfaces. Keep durable findings in its local logbook.
   bash scripts/start_agent_screen.sh --role worker --name student
   ```
 
-  Then set `TEACHER_MISSION=<name>` in `agents/teacher/config.env`
-  and write the live task into `agents/teacher/missions/<name>/mission.md`
-  (restart both workers after switching missions; the launcher points
+  Before launching, set `TEACHER_MISSION=<name>` in
+  `agents/teacher/config.env`, create `agents/student/missions/<name>.env`
+  with nonempty `STUDENT_RW_PATHS` (and optional `STUDENT_RO_PATHS`), and
+  write the live task into `agents/teacher/missions/<name>/mission.md`.
+  A selected mission without its permission file or write fence is refused.
+  Restart both workers after switching missions; the launcher points
   `agents/teacher/mission` at the active folder, which also holds that
-  mission's loop state and notebook, so past missions persist). That
+  mission's loop state and notebook, so past missions persist. That
   file is the loop's watchfile-equivalent: a non-empty mission makes
   `teacher` inspect, package the next round, and queue it to
   `student`; `student` implements the round and wakes `teacher`
   again through the normal inbox transport.
-- **Why / gotcha**: `teacher` owns planning, not implementation. `student` is command-driven and should not invent side quests. `student` no longer gets repo-wide write access by default: each teacher round must enumerate exact existing files/directories under `WRITABLE_PATHS:`, and the launcher derives a fresh per-round sandbox from that list (`TARGETS:` is accepted as a fallback for older rounds). Sensitive Cortex paths stay denied by default, including `.git/`, `roles/`, other agents' inboxes, and `agents/conductor/secrets/`; only a direct conductor COMMAND may override that with the wrapper-only line `STUDENT_RW_ALLOW_SENSITIVE: yes`. `teacher` only gets partner-inbox write access by default, because its job is orchestration rather than editing. If you want the loop to stop after a bounded number of rounds, add `MAX_LOOPS: <N>` to the mission's `mission.md`; once that many student rounds have been dispatched, the teacher will stop and mark the mission `capped`.
+- **Why / gotcha**: `teacher` plans and `student` implements the assigned round.
+  The standing write fence defines filesystem permissions; teacher round
+  targets do not narrow or widen it. With a fence configured, omit
+  `WRITABLE_PATHS:` and put the exact intended work under `TARGETS:`. The
+  teacher-supplied `WRITABLE_PATHS:` / legacy `TARGETS:` permission lists apply
+  only without a standing fence; a named mission always requires one.
+  Direct conductor grants and fixed read-only protections are described in
+  `roles/loop/worker.student.instruct`. If you want a bounded number of rounds,
+  set `MAX_LOOPS: <N>` in `mission.md`; reaching the cap marks the mission
+  `capped` unless it has already completed.
 - **Experiment loops (GPU runs)**: opt in per deployment with `agents/student/config.env` and per mission with `agents/student/missions/<mission>.env` (fence keys; read-only to both workers) (`STUDENT_GPU=yes` = NVIDIA devices, host PID view and writable user screen dir so detached runs outlive a round; `STUDENT_RW_PATHS` standing write fence; `STUDENT_RO_PATHS` re-protected read-only inside it, e.g. a frozen evaluator; `STUDENT_EXPORT_WANDB_API_KEY_FROM_NETRC=1`; `STUDENT_PROVIDER`/`STUDENT_MODEL_TIER`/`STUDENT_COMMAND_MINUTES`) and `agents/teacher/config.env` (`TEACHER_MISSION`/`TEACHER_PROVIDER`/`TEACHER_MODEL_TIER`/`TEACHER_CLAUDE_MODEL`/`TEACHER_EFFORT`/`TEACHER_WORK_MINUTES`, `TEACHER_GPU_VISIBILITY=yes` for nvidia-smi/ps, `TEACHER_SELF_WAKE_ALLOWED=yes` + `_MIN_/_MAX_SECONDS` to honour `NEXT_WAKE_SECONDS:` in its responses). An exported `CLAUDE_EFFORT` in the launching shell counts as explicit and beats `TEACHER_EFFORT`; pass `CLAUDE_EFFORT=<level>` on the launch line. Live read-only dashboard: `screen -dmS loop_dashboard python3 scripts/loop_dashboard.py --project projects/<p> [--prefix <run-prefix>[,<prefix2>]] [--metric <metrics.jsonl key>] [--phase-config <dotted config key>]` → `http://localhost:8787` (experiments panel: order + auto-plot count; per-row Plot checkboxes show/hide validation curves, remembered per project/metric in the browser; Reset selection restores automatic choices). After editing the dashboard page, restart its server and refresh the browser (`ssh -L 8787:localhost:8787 <host>` from a laptop).
-- **Last verified**: 2026-11-23.
+- **Last verified**: 2026-11-28 (permission guidance checked against launch hooks; no live loop restart).
 
 ### Running the control-plane smoke harness
 
