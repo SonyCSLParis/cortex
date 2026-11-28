@@ -6,9 +6,10 @@
 
 **A file-native operating environment for long-running human-agent work.**
 
-Cortex turns your CLI agent into a conductor chat for coordinating projects,
-durable context, specialist agents, and real machines across sessions.
-Its source of truth is a workspace of transparent files that you own: tasks,
+Cortex turns your CLI agent into a conductor chat with practically unlimited
+context window. It becomes your central cockpit for coordinating projects
+with durable context and specialist agents on your servers or on your Mac.
+It operates in a workspace of transparent files that you own: tasks,
 logbooks, instructions, inboxes, project notes, and operational state.
 
 [Quickstart](#quickstart) · [How it works](#how-cortex-works) ·
