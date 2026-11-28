@@ -82,9 +82,9 @@ class CommandCompatibilityTests(unittest.TestCase):
         body = 'Approved command prose.\n\nSTUDENT_RW_ALLOW_SENSITIVE: yes\nCOMMIT_RW_ALLOW_HOOKS: yes'
         script = self.definitions('extract_command_control_field', 'extract_command_block')
         script += '\nsource "$1/scripts/bash_compat.sh"\nsource "$1/roles/loop/worker.student.sh"\nsource "$1/roles/operational/worker.commit.sh"'
-        script += '\nfor sender in conductor supervisor research-lead; do worker_student_collect_round_scope "$2" "$sender"; worker_commit_collect_command_scope "$2" "$sender"; printf "%s:%s:%s\\n" "$sender" "$STUDENT_RW_ALLOW_SENSITIVE" "$COMMIT_RW_ALLOW_HOOKS"; done'
+        script += '\nfor sender in conductor teacher research-lead; do worker_student_collect_round_scope "$2" "$sender"; worker_commit_collect_command_scope "$2" "$sender"; printf "%s:%s:%s\\n" "$sender" "$STUDENT_RW_ALLOW_SENSITIVE" "$COMMIT_RW_ALLOW_HOOKS"; done'
         result = subprocess.run(['bash', '-c', script, 'test', str(ROOT), body], check=True, text=True, capture_output=True)
-        self.assertEqual(result.stdout.splitlines(), ['conductor:1:1', 'supervisor:0:0', 'research-lead:0:0'])
+        self.assertEqual(result.stdout.splitlines(), ['conductor:1:1', 'teacher:0:0', 'research-lead:0:0'])
 
     def test_quiet_command_suppresses_success_and_forwards_warning_or_error(self):
         names = ('get_header', 'get_body', 'extract_command_control_field',

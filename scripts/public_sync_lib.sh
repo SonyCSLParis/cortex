@@ -49,6 +49,8 @@ public_forbidden_patterns() {
         "(^|[^[:alnum:]_.-])conductor[.]sh\\b"
         "(?<!scripts/)\\bstart_""agent[.]sh\\b"
         "scripts/""scripts/"
+        # concrete project paths (generic placeholders and projects/cortex are fine)
+        "(?<![A-Za-z0-9_.-])projects/(?!(?:cortex|demo|example)\\b)[A-Za-z0-9][A-Za-z0-9._-]*"
     )
     printf '%s\n' "${patterns[@]}"
 

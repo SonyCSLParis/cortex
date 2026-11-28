@@ -94,7 +94,7 @@ Usage:
 Examples:
   bash scripts/start_agent_screen.sh --role worker --name worker-1
   bash scripts/start_agent_screen.sh --role worker --name worker-1 --wake-seconds 1800
-  CORTEX_RESEARCH_PROJECT=slap bash scripts/start_agent_screen.sh --role worker --name research-runner --restart
+  CORTEX_RESEARCH_PROJECT=<project> bash scripts/start_agent_screen.sh --role worker --name research-runner --restart
   bash scripts/start_agent_screen.sh --role node --name node-1
   bash scripts/start_agent_screen.sh --role watch --wake-seconds 1800
 

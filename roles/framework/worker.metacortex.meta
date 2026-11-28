@@ -6,11 +6,10 @@
 
 META_category=framework
 META_lifecycle=on-demand
-META_tier=strong
+META_tier=medium
 META_cadence=disabled
 META_review_timeout=long
 META_provider_pin=codex
-META_effort_override=high
 META_write_capable=no
 META_use_notes=yes
 META_use_cheatsheet=no

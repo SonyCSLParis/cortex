@@ -122,7 +122,7 @@ role_apply_defaults() {
             node_apply_defaults
             ;;
         worker)
-            worker_apply_defaults
+            worker_apply_defaults || return 1
             ;;
     esac
     if [[ "${MODEL_TIER_APPLIED:-0}" -eq 0 ]]; then

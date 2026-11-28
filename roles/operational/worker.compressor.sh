@@ -29,7 +29,7 @@ worker_compressor_launch_claude() {
     security_bwrap_worker_secret_masks "${cortex_real}" worker_secret_masks || return 1
     local claude_sandbox_dir; claude_sandbox_dir="$(mktemp -d)"
     mkdir -p "${claude_sandbox_dir}/session-env"
-    local -a claude_cmd=(claude --print --verbose --effort "${CLAUDE_EFFORT}")
+    local -a claude_cmd=("${WORKER_CLAUDE_ENV_PREFIX[@]}" claude --print --verbose --strict-mcp-config --effort "${CLAUDE_EFFORT}")
     local -a compressor_dir_args=()
     local -a compressor_ro_binds=()
     local -a compressor_rw_binds=()
@@ -120,7 +120,6 @@ worker_compressor_launch_codex() {
         --chdir "${cortex_real}" \
         "${compressor_codex_bin}" exec --model "${CODEX_MODEL}" \
             -c "model_reasoning_effort=\"${CODEX_REASONING_EFFORT}\"" \
-            --ephemeral \
             --skip-git-repo-check --dangerously-bypass-approvals-and-sandbox \
             --output-last-message "${tmp_last}" - <<<"${prompt}" 2>&1 \
         | tee "${working_file}" \

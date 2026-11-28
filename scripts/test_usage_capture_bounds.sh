@@ -58,6 +58,9 @@ codex gpt-5.6-luna 0.2 1.2
 claude claude-fable-5 10 50
 claude claude-fable-5-1 10 50
 claude claude-opus-5 5 25
+claude claude-opus-5-5 4 20
+claude claude-fable-5-2 8 40
+claude claude-haiku-5-5 0.1 0.5
 claude claude-sonnet-5 2 10
 claude claude-opus-4-8 5 25
 claude claude-haiku-4-5-20251001 1 5
@@ -72,6 +75,10 @@ while read -r cr_provider cr_model expected_mult; do
     fi
 done <<'CACHE_RATES'
 codex gpt-6.1-sol 0.05
+claude claude-opus-5-5 0.05
+claude claude-sonnet-5-5 0.05
+claude claude-fable-5-2 0.025
+claude claude-opus-5 0.1
 codex gpt-6-luna 0.1
 claude claude-fable-5-1 0.025
 claude claude-opus-5 0.1
@@ -90,14 +97,21 @@ now_iso="$(date -u -d "@${now_epoch}" '+%Y-%m-%dT%H:%M:%S.000Z' 2>/dev/null || d
 printf '{"type":"assistant","timestamp":"%s","requestId":"r1","message":{"id":"m1","model":"claude-fable-5-1","usage":{"input_tokens":10,"cache_creation_input_tokens":20,"cache_read_input_tokens":30,"output_tokens":40}}}\n' "${now_iso}" > "${stage}/sess1.jsonl"
 printf '{"type":"assistant","timestamp":"%s","requestId":"r2","message":{"id":"m2","model":"claude-fable-5-1","usage":{"input_tokens":1,"cache_creation_input_tokens":2,"cache_read_input_tokens":3,"output_tokens":4}}}\n' "${now_iso}" > "${stage}/sess1/subagents/agent-a.jsonl"
 match_row="$(CORTEX_USAGE_CLAUDE_PROJECT_DIR="${stage}" cortex_usage_claude_session_match "$((now_epoch - 60))" "$((now_epoch + 60))" /nonexistent/cwd || true)"
-if [[ "${match_row}" != "claude-fable-5-1	11	22	33	44	2" ]]; then
+if [[ "${match_row}" != "claude-fable-5-1	11	22	33	44	2	0" ]]; then
     echo "FAIL: claude session match with override+subagents expected 'claude-fable-5-1 11 22 33 44 2' but got '${match_row}'" >&2
+    fail=1
+fi
+# 1b2) 1h cache writes bill at 2x input, 5m writes at 1.25x (Opus 5.5: $4 in).
+cost_1h="$(cortex_usage_estimate_cache_split claude claude-opus-5-5 0 1000000 0 0 1000000)"
+cost_5m="$(cortex_usage_estimate_cache_split claude claude-opus-5-5 0 1000000 0 0 0)"
+if [[ "${cost_1h}" != "8.000000" || "${cost_5m}" != "5.000000" ]]; then
+    echo "FAIL: cache-write TTL pricing expected 8.000000/5.000000 but got '${cost_1h}'/'${cost_5m}'" >&2
     fail=1
 fi
 # 1c) A pinned session id excludes a concurrent decoy session in the same dir.
 printf '{"type":"assistant","timestamp":"%s","requestId":"r9","message":{"id":"m9","model":"claude-fable-5-1","usage":{"input_tokens":1000,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":0}}}\n' "${now_iso}" > "${stage}/decoy.jsonl"
 match_row="$(CORTEX_USAGE_CLAUDE_PROJECT_DIR="${stage}" CORTEX_USAGE_CLAUDE_SESSION_ID=sess1 cortex_usage_claude_session_match "$((now_epoch - 60))" "$((now_epoch + 60))" /nonexistent/cwd || true)"
-if [[ "${match_row}" != "claude-fable-5-1	11	22	33	44	2" ]]; then
+if [[ "${match_row}" != "claude-fable-5-1	11	22	33	44	2	0" ]]; then
     echo "FAIL: pinned session match expected 'claude-fable-5-1 11 22 33 44 2' (decoy excluded) but got '${match_row}'" >&2
     fail=1
 fi

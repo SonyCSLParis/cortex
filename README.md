@@ -632,8 +632,8 @@ Use these when you want a bounded review/repair loop without the conductor hand-
 
 | Worker | Lifecycle | Default cadence | Writes | Domain |
 | --- | --- | --- | --- | --- |
-| `student` | on-demand | manual only | yes | loop experiment: implements rounds issued by the supervisor worker |
-| `supervisor` | on-demand | short | yes | loop experiment: iterative review/repair loop driving the student worker |
+| `student` | on-demand | manual only | yes | loop experiment: implements rounds issued by the teacher worker |
+| `teacher` | on-demand | short | yes | loop experiment: iterative review/repair loop driving the student worker |
 
 ### Research workers
 

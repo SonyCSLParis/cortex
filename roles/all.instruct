@@ -105,8 +105,11 @@ Durable facts live in the narrowest private home that owns them:
   host classes, relay hosts, backup roots, remotes, local paths, and
   deployment gotchas.
 - `projects/{project}/`: project instructions, project tasks, project
-  logbooks, project shortcuts, datasets, artifact notes, and
-  project-specific scripts.
+  logbooks, project shortcuts, datasets, artifact notes,
+  project-specific scripts, and project ignore rules in
+  `projects/{project}/.gitignore`. The root `.gitignore` is exported
+  publicly and holds generic framework patterns only — never a
+  `projects/...` path.
 - generic framework files: placeholders, contracts, templates, and
   reusable examples only.
 

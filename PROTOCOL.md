@@ -59,7 +59,7 @@ launcher may also be given a fallback provider (`FALLBACK_PROVIDER`) plus a
 cooldown window for quota/auth failures; this changes retry behavior only, not
 the role's permissions or sandbox boundaries. The
 `student` worker is narrower still: beyond its own local
-state and `agents/supervisor/inbox/`, it gets per-COMMAND write access only
+state and `agents/teacher/inbox/`, it gets per-COMMAND write access only
 to exact existing files/directories named under `WRITABLE_PATHS:` (or
 `TARGETS:` as a compatibility fallback), while `.git/`, `roles/`, other
 agents' inboxes, and `agents/conductor/secrets/` stay denied unless the
@@ -115,7 +115,7 @@ ${CORTEX_DEFAULT_ROOT}/
 │   ├── framework/
 │   │   └── worker.<name>.instruct ← named worker overrides for framework review roles
 │   ├── loop/
-│   │   └── worker.<name>.instruct ← named worker overrides for supervisor/student loops
+│   │   └── worker.<name>.instruct ← named worker overrides for teacher/student loops
 │   ├── research/
 │   │   └── worker.<name>.instruct ← named worker overrides for research specialists
 │   ├── watch.instruct ← watch-agent role template (free level: acts freely inside the watch bwrap sandbox)

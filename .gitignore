@@ -30,8 +30,10 @@ agents/*/lock/**
 agents/watch/watch.txt
 agents/watch/rollover_kill_state.tsv
 agents/watch/incident_state
-agents/supervisor/last_round.md
-agents/supervisor/loop_state.json
+agents/teacher/missions/*/last_round.md
+agents/teacher/missions/*/loop_state.json
+agents/teacher/mission
+agents/student/scratch/
 users/*/.prompt_log_state.json
 users/*/.prompt_log_state.json.lock
 users/*/usage/*.tsv.bak.*
@@ -56,11 +58,6 @@ hs_err_pid*.log
 *.png
 *.pdf
 
-# Logo assets (explicitly committed despite the *.png blanket above)
-!assets/cortex_logo.png
-!assets/presentation_cortex.pdf
-!projects/presentation_cortex/assets/cortex_logo.png
-
 # Cortex secrets — never commit
 agents/conductor/secrets/*
 !agents/conductor/secrets/.gitkeep
@@ -70,12 +67,15 @@ config/public_forbidden_patterns.local
 # that must never be shared. The shared `.claude/settings.json` is tracked.
 .claude/settings.local.json
 
-# SLAP generated/runtime bulk
-projects/slap/.cache/
-projects/slap/integration/.cache/
-projects/slap/integration/results/
-projects/slap/integration/marble/.git/
-projects/slap/integration/marble/.venv/
-projects/slap/research/**/_feature_cache/
-projects/slap/research/**/*.tmp.*
-projects/slap/research/experiment_slap_nondeterminism_source_ablation/*.npy
+# Root-level scratch / caches / smoke outputs (reproducible or throwaway)
+/.cache/
+/data/
+/runs/
+/wandb/
+/tmp_wandb_smoke/
+agents/compressor/.cache/
+
+# Per-agent reproducible caches and wake scheduling state
+agents/*/.cache/
+agents/*/worker_next_wake_at
+agents/*/worker_next_wake_reason

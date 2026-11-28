@@ -10,6 +10,7 @@ worker_set_codex_defaults() {
     if [[ -n "${timeout}" && "${WORKER_REVIEW_TIMEOUT}" == "${DEFAULT_WORKER_REVIEW_TIMEOUT_SECONDS}" ]]; then
         WORKER_REVIEW_TIMEOUT="${timeout}"
     fi
+    return 0
 }
 
 worker_prepare_command_scope_default() {
@@ -67,6 +68,14 @@ worker_append_safe_ssh_binds() {
     fi
 }
 
+# Worker Claude sessions start fresh every wake. Claude Code's built-in git
+# context (repo status snapshot + commit/PR workflow text) sits ahead of the
+# Cortex prompt and changes whenever the repo does, so it breaks prompt-cache
+# reuse across wakes. Workers follow Cortex's own commit rules instead.
+# --strict-mcp-config (on each worker claude_cmd) keeps account-level MCP
+# connectors out of worker sessions for the same reason; workers do not use them.
+WORKER_CLAUDE_ENV_PREFIX=(env CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS=1)
+
 worker_claude_pin_session() {
     # Appends --session-id to the named command array and records the id for
     # usage attribution (see cortex_usage_claude_session_match).
@@ -82,7 +91,7 @@ worker_launch_claude_direct() {
     local timeout_ref="$4"
     local exit_code=0
 
-    local -a claude_cmd=(claude --print --verbose --effort "${CLAUDE_EFFORT}")
+    local -a claude_cmd=("${WORKER_CLAUDE_ENV_PREFIX[@]}" claude --print --verbose --strict-mcp-config --effort "${CLAUDE_EFFORT}")
     [[ -n "${CLAUDE_MODEL}" ]] && claude_cmd+=(--model "${CLAUDE_MODEL}")
     worker_claude_pin_session claude_cmd
 
@@ -113,7 +122,6 @@ worker_launch_codex_direct() {
     run_with_array_prefix "${timeout_ref}" env HOME="${worker_codex_home_root}" \
         "${worker_codex_bin}" exec --model "${CODEX_MODEL}" \
             -c "model_reasoning_effort=\"${CODEX_REASONING_EFFORT}\"" \
-            --ephemeral \
             --skip-git-repo-check --dangerously-bypass-approvals-and-sandbox \
             --output-last-message "${tmp_last}" - <<<"${prompt}" 2>&1 \
         | tee "${working_file}" \
@@ -127,7 +135,7 @@ worker_launch_claude_generic() {
     local timeout_ref="$4"
     local exit_code=0
 
-    local -a claude_cmd=(claude --print --verbose --effort "${CLAUDE_EFFORT}")
+    local -a claude_cmd=("${WORKER_CLAUDE_ENV_PREFIX[@]}" claude --print --verbose --strict-mcp-config --effort "${CLAUDE_EFFORT}")
     [[ -n "${CLAUDE_MODEL}" ]] && claude_cmd+=(--model "${CLAUDE_MODEL}")
     worker_claude_pin_session claude_cmd
 
@@ -277,7 +285,6 @@ worker_launch_codex_generic() {
         --chdir "${cortex_real}" \
         "${worker_codex_bin}" exec --model "${CODEX_MODEL}" \
             -c "model_reasoning_effort=\"${CODEX_REASONING_EFFORT}\"" \
-            --ephemeral \
             --skip-git-repo-check --dangerously-bypass-approvals-and-sandbox \
             --output-last-message "${tmp_last}" - <<<"${prompt}" 2>&1 \
         | tee "${working_file}" \

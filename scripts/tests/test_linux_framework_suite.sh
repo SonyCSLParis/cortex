@@ -576,8 +576,8 @@ test_start_agent_screen_research_restart_guard() {
 
     cat > "${info_dir}/info" <<'EOF'
 AGENT_ID:     research-runner
-RESEARCH_PROJECT: slap
-STATE_DIR:    /tmp/example/projects/slap/research/run/research-runner
+RESEARCH_PROJECT: demo
+STATE_DIR:    /tmp/example/projects/demo/research/run/research-runner
 EOF
 
     output="$(
@@ -602,7 +602,7 @@ role="worker"
 agent_id="research-runner"
 reason="$(research_restart_guard_reason)"
 printf 'REASON=%s\n' "${reason}"
-CORTEX_RESEARCH_PROJECT=slap
+CORTEX_RESEARCH_PROJECT=demo
 if research_restart_guard_reason >/tmp/guard_reason.$$ 2>/dev/null; then
     printf 'WITH_ENV=blocked\n'
 else
@@ -612,7 +612,7 @@ rm -f /tmp/guard_reason.$$
 EOF
     )"
 
-    printf '%s\n' "${output}" | grep -Fxq 'REASON=current agent info records RESEARCH_PROJECT=slap' \
+    printf '%s\n' "${output}" | grep -Fxq 'REASON=current agent info records RESEARCH_PROJECT=demo' \
         || fail "screen restart guard did not explain the missing research project: ${output}"
     printf '%s\n' "${output}" | grep -Fxq 'WITH_ENV=allowed' \
         || fail "screen restart guard should allow explicit CORTEX_RESEARCH_PROJECT: ${output}"

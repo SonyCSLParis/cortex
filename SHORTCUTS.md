@@ -29,7 +29,7 @@ acting if something durable and non-obvious was learned.
 - [Starting the `privacy` worker](#starting-the-privacy-worker)
 - [Starting the `metacortex` worker](#starting-the-metacortex-worker)
 - [Starting a deep-learning research cluster](#starting-a-deep-learning-research-cluster)
-- [Starting the `supervisor` / `student` loop](#starting-the-supervisor--student-loop)
+- [Starting the `teacher` / `student` loop](#starting-the-teacher--student-loop)
 - [Running the control-plane smoke harness](#running-the-control-plane-smoke-harness)
 - [Cross-platform command timeouts](#cross-platform-command-timeouts)
 - [Watching the full agent roster](#watching-the-full-agent-roster)
@@ -196,7 +196,7 @@ shortcuts assume those variables are already loaded.
 
   ```bash
   agents=(research-lead research-theorist research-designer research-critic research-engineer research-runner)
-  export CORTEX_RESEARCH_PROJECT=slap
+  export CORTEX_RESEARCH_PROJECT=<project>
 
   pids=()
   for name in "${agents[@]}"; do
@@ -301,8 +301,8 @@ follow.
 
 | Worker | Launch | Default cadence | Writes | Domain |
 | --- | --- | --- | --- | --- |
-| `student` | `bash scripts/start_agent_screen.sh --role worker --name student` | manual only | yes | loop experiment: implements rounds issued by the supervisor worker |
-| `supervisor` | `bash scripts/start_agent_screen.sh --role worker --name supervisor` | short | yes | loop experiment: iterative review/repair loop driving the student worker |
+| `student` | `bash scripts/start_agent_screen.sh --role worker --name student` | manual only | yes | loop experiment: implements rounds issued by the teacher worker |
+| `teacher` | `bash scripts/start_agent_screen.sh --role worker --name teacher` | short | yes | loop experiment: iterative review/repair loop driving the student worker |
 
 #### Research workers
 
@@ -549,23 +549,28 @@ ownership across surfaces. Keep durable findings in its local logbook.
   - Implemented in `roles/research/research.sh` (`append_research_ro_base` / `append_research_ro_mask`) + the pre-RW base and mask hook seams in `roles/worker.sh` + both launchers in `roles/worker.common.sh`; covered by the `research RO base` step in `scripts/tests/test_linux_framework_suite.sh`. The per-project `CORTEX_RESEARCH_PROJECT_RO_PATHS` in `research_runtime.env` remains as an additive post-RW escape hatch. Note: long-lived workers only pick up base/mask changes after a restart (binds are resolved at launch).
 - **Last verified**: 2026-05-16.
 
-### Starting the `supervisor` / `student` loop
+### Starting the `teacher` / `student` loop
 
 - **When**: you want a bounded two-worker feedback loop where one worker reviews current state, assigns a small implementation round, and the other worker implements it and wakes the reviewer again.
 - **Shortcut**:
 
   ```bash
-  bash scripts/start_agent_screen.sh --role worker --name supervisor
+  bash scripts/start_agent_screen.sh --role worker --name teacher
   bash scripts/start_agent_screen.sh --role worker --name student
   ```
 
-  Then write the live task into `agents/supervisor/mission.txt`. That
+  Then set `TEACHER_MISSION=<name>` in `agents/teacher/config.env`
+  and write the live task into `agents/teacher/missions/<name>/mission.md`
+  (restart both workers after switching missions; the launcher points
+  `agents/teacher/mission` at the active folder, which also holds that
+  mission's loop state and notebook, so past missions persist). That
   file is the loop's watchfile-equivalent: a non-empty mission makes
-  `supervisor` inspect, package the next round, and queue it to
-  `student`; `student` implements the round and wakes `supervisor`
+  `teacher` inspect, package the next round, and queue it to
+  `student`; `student` implements the round and wakes `teacher`
   again through the normal inbox transport.
-- **Why / gotcha**: `supervisor` owns planning, not implementation. `student` is command-driven and should not invent side quests. `student` no longer gets repo-wide write access by default: each supervisor round must enumerate exact existing files/directories under `WRITABLE_PATHS:`, and the launcher derives a fresh per-round sandbox from that list (`TARGETS:` is accepted as a fallback for older rounds). Sensitive Cortex paths stay denied by default, including `.git/`, `roles/`, other agents' inboxes, and `agents/conductor/secrets/`; only a direct conductor COMMAND may override that with the wrapper-only line `STUDENT_RW_ALLOW_SENSITIVE: yes`. `supervisor` only gets partner-inbox write access by default, because its job is orchestration rather than editing. If you want the loop to stop after a bounded number of rounds, add `MAX_LOOPS: <N>` to `agents/supervisor/mission.txt`; once that many student rounds have been dispatched, the supervisor will stop and mark the mission `capped`.
-- **Last verified**: 2026-04-26.
+- **Why / gotcha**: `teacher` owns planning, not implementation. `student` is command-driven and should not invent side quests. `student` no longer gets repo-wide write access by default: each teacher round must enumerate exact existing files/directories under `WRITABLE_PATHS:`, and the launcher derives a fresh per-round sandbox from that list (`TARGETS:` is accepted as a fallback for older rounds). Sensitive Cortex paths stay denied by default, including `.git/`, `roles/`, other agents' inboxes, and `agents/conductor/secrets/`; only a direct conductor COMMAND may override that with the wrapper-only line `STUDENT_RW_ALLOW_SENSITIVE: yes`. `teacher` only gets partner-inbox write access by default, because its job is orchestration rather than editing. If you want the loop to stop after a bounded number of rounds, add `MAX_LOOPS: <N>` to the mission's `mission.md`; once that many student rounds have been dispatched, the teacher will stop and mark the mission `capped`.
+- **Experiment loops (GPU runs)**: opt in per deployment with `agents/student/config.env` and per mission with `agents/student/missions/<mission>.env` (fence keys; read-only to both workers) (`STUDENT_GPU=yes` = NVIDIA devices, host PID view and writable user screen dir so detached runs outlive a round; `STUDENT_RW_PATHS` standing write fence; `STUDENT_RO_PATHS` re-protected read-only inside it, e.g. a frozen evaluator; `STUDENT_EXPORT_WANDB_API_KEY_FROM_NETRC=1`; `STUDENT_PROVIDER`/`STUDENT_MODEL_TIER`/`STUDENT_COMMAND_MINUTES`) and `agents/teacher/config.env` (`TEACHER_MISSION`/`TEACHER_PROVIDER`/`TEACHER_MODEL_TIER`/`TEACHER_CLAUDE_MODEL`/`TEACHER_EFFORT`/`TEACHER_WORK_MINUTES`, `TEACHER_GPU_VISIBILITY=yes` for nvidia-smi/ps, `TEACHER_SELF_WAKE_ALLOWED=yes` + `_MIN_/_MAX_SECONDS` to honour `NEXT_WAKE_SECONDS:` in its responses). An exported `CLAUDE_EFFORT` in the launching shell counts as explicit and beats `TEACHER_EFFORT`; pass `CLAUDE_EFFORT=<level>` on the launch line. Live read-only dashboard: `screen -dmS loop_dashboard python3 scripts/loop_dashboard.py --project projects/<p> [--prefix <run-prefix>[,<prefix2>]] [--metric <metrics.jsonl key>] [--phase-config <dotted config key>]` → `http://localhost:8787` (experiments panel: order + auto-plot count; per-row Plot checkboxes show/hide validation curves, remembered per project/metric in the browser; Reset selection restores automatic choices). After editing the dashboard page, restart its server and refresh the browser (`ssh -L 8787:localhost:8787 <host>` from a laptop).
+- **Last verified**: 2026-11-23.
 
 ### Running the control-plane smoke harness
 
@@ -690,7 +695,7 @@ ownership across surfaces. Keep durable findings in its local logbook.
 - **When**: after any change to framework files (scripts, role prompts, specs) that should be reflected in the configured public `cortex` remote.
 - **Shortcut**: `bash scripts/cortex_doctor.sh --check public-manifest --check public-sync` first. Inspect the diff since the latest public export plus its source commits, write one factual sentence describing the actual change, then run `bash scripts/sync_public.sh --dry-run` and `bash scripts/sync_public.sh --subject "cortex: ..."` only after the dry-run surface is clean. If the live worktree is dirty, run the dry-run from a clean clone or a clean branch checkout; a detached worktree is unsupported because the export records its symbolic source branch. The doctor should catch both known leak patterns and tracked public-looking framework files that were added outside the export manifest.
 - **Why / gotcha**: git `master` keeps full commits (notes, logs, users, environments, projects, runtime state, experiment state). Public sync is an export operation, not a live-branch push. The export must include only sanitized framework files and templates, such as `user.instruct.example`, never the live private default-user router, per-user `users/<user>/<user>.instruct` profiles, live `environments/`, live `projects/`, `agents/`, inboxes, archives, logs, or private git history. Include the public `LICENSE` in the export manifest; its standard copyright line is intentionally allowed, while its remaining content is still scanned. The leak scan includes test fixtures, so sample hosts, users, and paths must be neutral too. A root commit is only appropriate when bootstrapping a missing public branch or intentionally replacing a contaminated public branch.
-- **Last verified**: 2026-08-25.
+- **Last verified**: 2026-11-12.
 
 ### Quieting routine peer worker loops
 

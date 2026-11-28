@@ -96,9 +96,12 @@ cortex_usage_price_pair() {
         codex:gpt-5-nano|openai:gpt-5-nano) printf '0.05 0.4' ;;
         # Claude ids are prefix-matched so dated snapshots (e.g. -20251001)
         # resolve; keep the more specific id above its prefix (fable-5-1 before fable-5).
+        claude:claude-fable-5-2*|anthropic:claude-fable-5-2*) printf '8 40' ;;
+        claude:claude-mythos-5-2*|anthropic:claude-mythos-5-2*) printf '8 40' ;;
         claude:claude-fable-5-1*|anthropic:claude-fable-5-1*) printf '10 50' ;;
         claude:claude-mythos-5-1*|anthropic:claude-mythos-5-1*) printf '10 50' ;;
         claude:claude-fable-5*|anthropic:claude-fable-5*) printf '10 50' ;;
+        claude:claude-opus-5-5*|anthropic:claude-opus-5-5*) printf '4 20' ;;
         claude:claude-opus-5*|anthropic:claude-opus-5*) printf '5 25' ;;
         claude:claude-opus-4-8*|anthropic:claude-opus-4-8*) printf '5 25' ;;
         claude:claude-opus-4-7*|anthropic:claude-opus-4-7*) printf '5 25' ;;
@@ -107,6 +110,7 @@ cortex_usage_price_pair() {
         claude:claude-sonnet-5*|anthropic:claude-sonnet-5*) printf '2 10' ;;
         claude:claude-sonnet-4-6*|anthropic:claude-sonnet-4-6*) printf '3 15' ;;
         claude:claude-sonnet-4-5*|anthropic:claude-sonnet-4-5*) printf '3 15' ;;
+        claude:claude-haiku-5-5*|anthropic:claude-haiku-5-5*) printf '0.1 0.5' ;;
         claude:claude-haiku-4-5*|anthropic:claude-haiku-4-5*) printf '1 5' ;;
         *) return 1 ;;
     esac
@@ -204,7 +208,7 @@ cortex_usage_codex_rollout_root() {
     # written by concurrent interactive Codex sessions sharing the same cwd, and
     # the matcher selects rollouts by cwd + time-window overlap with no
     # per-invocation provenance. Falling back there let a worker wake whose own
-    # staged home is empty (every --ephemeral worker, plus any run that reset
+    # staged home is empty (an --ephemeral run, or any run that reset
     # CORTEX_USAGE_CODEX_HOME) steal a foreign session's millions of tokens.
     # When no isolated home is set we return failure so the caller falls back
     # to the stdout text-scrape, which can only see this run's own output.
@@ -390,7 +394,8 @@ cortex_usage_claude_project_dir() {
 
 # Aggregate per-message Claude usage from session JSONLs whose record
 # timestamps overlap a window. Emits one TSV line per model:
-#   model<TAB>input<TAB>cache_creation<TAB>cache_read<TAB>output<TAB>n
+#   model<TAB>input<TAB>cache_creation<TAB>cache_read<TAB>output<TAB>n<TAB>cache_creation_1h
+# (cache_creation includes the 1h part; 1h writes bill at 2x input, 5m at 1.25x).
 cortex_usage_claude_session_match() {
     local start_epoch="$1" end_epoch="$2" cwd_path="$3"
     local dir
@@ -473,45 +478,51 @@ for path in paths:
                         continue
                     seen.add(key)
                 model = msg.get("model") or "unknown"
-                agg = per_model.setdefault(model, [0, 0, 0, 0, 0])
+                agg = per_model.setdefault(model, [0, 0, 0, 0, 0, 0])
                 agg[0] += int(usage.get("input_tokens") or 0)
                 agg[1] += int(usage.get("cache_creation_input_tokens") or 0)
                 agg[2] += int(usage.get("cache_read_input_tokens") or 0)
                 agg[3] += int(usage.get("output_tokens") or 0)
                 agg[4] += 1
+                cc_split = usage.get("cache_creation")
+                if isinstance(cc_split, dict):
+                    agg[5] += int(cc_split.get("ephemeral_1h_input_tokens") or 0)
     except OSError:
         continue
-for model, (i, cc, cr, o, n) in per_model.items():
+for model, (i, cc, cr, o, n, cc1h) in per_model.items():
     if (i + cc + cr + o) == 0:
         continue
-    print(f"{model}\t{i}\t{cc}\t{cr}\t{o}\t{n}")
+    print(f"{model}\t{i}\t{cc}\t{cr}\t{o}\t{n}\t{cc1h}")
 PY
 }
 
-# Cache-read price as a fraction of the input price. Default 0.1; Fable 5.1 /
-# Mythos 5.1 bill cache reads at $0.25/MTok on a $10 input price, and
-# gpt-6.1-sol bills them at $0.10/MTok on a $2 input price.
+# Cache-read price as a fraction of the input price. Default 0.1; Fable /
+# Mythos 5.1 and 5.2 bill cache reads at 0.025x, Opus 5.5 and Sonnet 5.5 at
+# 0.05x, and gpt-6.1-sol at $0.10/MTok on a $2 input price.
 cortex_usage_cache_read_multiplier() {
     local key
     key="$(printf '%s:%s' "$1" "$2" | tr '[:upper:]' '[:lower:]')"
     case "${key}" in
         claude:claude-fable-5-1*|anthropic:claude-fable-5-1*|claude:claude-mythos-5-1*|anthropic:claude-mythos-5-1*) printf '0.025' ;;
+        claude:claude-fable-5-2*|anthropic:claude-fable-5-2*|claude:claude-mythos-5-2*|anthropic:claude-mythos-5-2*) printf '0.025' ;;
+        claude:claude-opus-5-5*|anthropic:claude-opus-5-5*|claude:claude-sonnet-5-5*|anthropic:claude-sonnet-5-5*) printf '0.05' ;;
         codex:gpt-6.1-sol|openai:gpt-6.1-sol) printf '0.05' ;;
         *) printf '0.1' ;;
     esac
 }
 
 cortex_usage_estimate_cache_split() {
-    local provider="$1" model="$2" input_n="$3" cc_n="$4" cr_n="$5" out_n="$6"
+    local provider="$1" model="$2" input_n="$3" cc_n="$4" cr_n="$5" out_n="$6" cc1h_n="${7:-0}"
     local prices input_price output_price cr_mult
     prices="$(cortex_usage_price_pair "${provider}" "${model}" 2>/dev/null || true)"
     [[ -n "${prices}" ]] || return 1
     read -r input_price output_price <<< "${prices}"
     cr_mult="$(cortex_usage_cache_read_multiplier "${provider}" "${model}")"
-    awk -v in_n="${input_n:-0}" -v cc_n="${cc_n:-0}" -v cr_n="${cr_n:-0}" -v cr_mult="${cr_mult}" \
+    awk -v in_n="${input_n:-0}" -v cc_n="${cc_n:-0}" -v cc1h_n="${cc1h_n:-0}" -v cr_n="${cr_n:-0}" -v cr_mult="${cr_mult}" \
         -v out_n="${out_n:-0}" -v in_price="${input_price}" -v out_price="${output_price}" \
         'BEGIN {
-            cost = ((in_n + cc_n * 1.25 + cr_n * cr_mult) * in_price + out_n * out_price) / 1000000
+            if (cc1h_n > cc_n) cc1h_n = cc_n
+            cost = ((in_n + (cc_n - cc1h_n) * 1.25 + cc1h_n * 2 + cr_n * cr_mult) * in_price + out_n * out_price) / 1000000
             printf "%.6f", cost
         }'
 }
@@ -528,7 +539,7 @@ cortex_usage_record_from_file() {
     mkdir -p "${ledger_dir}" || return 0
 
     if [[ "${provider}" == "claude" ]]; then
-        local claude_rows c_model c_input c_cc c_cr c_output c_n
+        local claude_rows c_model c_input c_cc c_cr c_output c_n c_cc1h
         local c_input_col c_cached_col c_total_col c_estimate_usd c_estimate_note
         claude_rows="$(cortex_usage_claude_session_match "${start_epoch}" "${end_epoch}" "${cwd_path}" 2>/dev/null || true)"
         if [[ -n "${claude_rows}" ]]; then
@@ -538,12 +549,12 @@ cortex_usage_record_from_file() {
                 if [[ ! -s "${ledger}" ]]; then
                     cortex_usage_header > "${ledger}"
                 fi
-                while IFS=$'\t' read -r c_model c_input c_cc c_cr c_output c_n; do
+                while IFS=$'\t' read -r c_model c_input c_cc c_cr c_output c_n c_cc1h; do
                     [[ -n "${c_model}" ]] || continue
                     c_input_col=$(( c_input + c_cc ))
                     c_cached_col="${c_cr}"
                     c_total_col=$(( c_input + c_cc + c_cr + c_output ))
-                    c_estimate_usd="$(cortex_usage_estimate_cache_split "${provider}" "${c_model}" "${c_input}" "${c_cc}" "${c_cr}" "${c_output}" 2>/dev/null || true)"
+                    c_estimate_usd="$(cortex_usage_estimate_cache_split "${provider}" "${c_model}" "${c_input}" "${c_cc}" "${c_cr}" "${c_output}" "${c_cc1h:-0}" 2>/dev/null || true)"
                     if [[ -n "${c_estimate_usd}" ]]; then
                         c_estimate_note="claude_session_split"
                     else

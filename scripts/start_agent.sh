@@ -322,7 +322,7 @@ while [[ $# -gt 0 ]]; do
             ;;
     esac
 done
-role_apply_defaults
+role_apply_defaults || exit 2
 
 case "${AGENT_PROVIDER}" in
     claude|codex)
@@ -2119,7 +2119,7 @@ fi
 
 mkdir -p "${INBOX}" "${AGENT_DIR}" "${AGENT_STATE_DIR}" "${CONDUCTOR_INBOX}" "${ARCHIVE}" \
          "${BROADCAST_DIR}"
-role_prepare_registration
+role_prepare_registration || exit 2
 
 write_agent_info_file
 

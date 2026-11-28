@@ -196,19 +196,24 @@ done
 
 ---
 
-## Start the supervisor / student loop
+## Start the teacher / student loop
 
 Launch the review/repair pair in either order:
 
 ```bash
-bash scripts/start_agent_screen.sh --role worker --name supervisor
+bash scripts/start_agent_screen.sh --role worker --name teacher
 bash scripts/start_agent_screen.sh --role worker --name student
 ```
 
-Then set the live mission contract:
+Then name the mission and set its contract. Each mission keeps its own
+folder `agents/teacher/missions/<name>/` (mission, loop state,
+notebook, evaluations), so missions persist side by side; the launcher
+points `agents/teacher/mission` at the active one:
 
 ```bash
-cat > ~/cortex/agents/supervisor/mission.txt <<'EOF'
+echo 'TEACHER_MISSION=<name>' >> ~/cortex/agents/teacher/config.env
+mkdir -p ~/cortex/agents/teacher/missions/<name>
+cat > ~/cortex/agents/teacher/missions/<name>/mission.md <<'EOF'
 SCOPE:
 - exact repo / paths to inspect
 
@@ -229,14 +234,18 @@ DONE_WHEN:
 EOF
 ```
 
-`supervisor` rereads `mission.txt` on every periodic wake, dispatches a
+Restart both workers after switching `TEACHER_MISSION` (empty = idle).
+A standing student write fence for the mission goes in
+`agents/student/missions/<name>.env` (`STUDENT_RW_PATHS`, `STUDENT_RO_PATHS`).
+
+`teacher` rereads `mission.md` on every periodic wake, dispatches a
 small round to `student`, and waits. `student` implements that round and
-wakes `supervisor` again with a structured handoff. If `MAX_LOOPS: <N>`
-is set, the supervisor stops dispatching new rounds after `N` student
+wakes `teacher` again with a structured handoff. If `MAX_LOOPS: <N>`
+is set, the teacher stops dispatching new rounds after `N` student
 rounds and marks the mission `capped` unless it already reached
 `DONE_WHEN`.
 
-Each supervisor round should include a `WRITABLE_PATHS:` block naming
+Each teacher round should include a `WRITABLE_PATHS:` block naming
 the exact existing files/directories `student` may write during that
 round. The launcher derives a fresh per-round sandbox from that list;
 older rounds that only name `TARGETS:` still work as a compatibility

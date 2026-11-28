@@ -50,7 +50,6 @@ worker_efficiency_launch_codex() {
         --chdir "${cortex_real}" \
         "${efficiency_codex_bin}" exec --model "${CODEX_MODEL}" \
             -c "model_reasoning_effort=\"${CODEX_REASONING_EFFORT}\"" \
-            --ephemeral \
             --skip-git-repo-check --dangerously-bypass-approvals-and-sandbox \
             --output-last-message "${tmp_last}" - <<<"${prompt}" 2>&1 \
         | tee "${working_file}" \
